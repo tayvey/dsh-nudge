@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "任务提醒",
+    "description": "在 dsh 等待审批、提问、执行完成或异常时播放提示音并发送 Windows 通知"
+  }
+}

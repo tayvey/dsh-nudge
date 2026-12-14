@@ -6,6 +6,15 @@ import { readFile, readdir } from 'node:fs/promises'
 import { Context } from '@deepseek-ai/cordis'
 import { openFeed } from '../lib/feed.js'
 
+test('plugin manager can resolve localized titles without changing the package name', async () => {
+  const { default: pkg } = await import('dsh-nudge/package.json', { with: { type: 'json' } })
+  assert.equal(pkg.name, 'dsh-nudge')
+  for (const [language, title] of [['en', 'Task Reminders'], ['zh', '任务提醒']]) {
+    const { default: locale } = await import(`${pkg.name}/locale/${language}.json`, { with: { type: 'json' } })
+    assert.equal(locale.meta.title, title)
+  }
+})
+
 test('eight independent switches, four tones and one bounded, shared volume are live settings', () => {
   const defaults = Config({})
   assert.equal(Object.keys(defaults).length, 13)

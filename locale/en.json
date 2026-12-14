@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Task Reminders",
+    "description": "Play a sound and show a Windows notification when a task finishes, needs approval or input, or encounters an error."
+  }
+}
