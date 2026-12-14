@@ -23,10 +23,10 @@ Windows 通知本身静音。比如关闭「审批」提示音、保留「审批
 
 ### 从 GitHub 安装最新正式版
 
-在 dsh 的插件安装入口粘贴下方完整地址，即可安装正式版 **v0.2.0**。安装后可在 **设置 → 任务提醒** 中查看版本号，后续有新版时可直接更新。
+在 dsh 的插件安装入口粘贴下方完整地址，即可安装正式版 **v0.2.1**。安装后可在 **设置 → 任务提醒** 中查看版本号，后续有新版时可直接更新。
 
 ```text
-github:tayvey/dsh-nudge#e2cce0677a58f607908894a4c145147778a65677
+github:tayvey/dsh-nudge#63f98bdf4839b5cf6932720c79def3429f7ba9de
 ```
 
 **请保留 `#` 和后面完整的 40 位提交哈希。**
@@ -41,7 +41,7 @@ github:tayvey/dsh-nudge#e2cce0677a58f607908894a4c145147778a65677
 也可以在命令行安装同一正式版。按需把 `desktop` 换成实际的 profile 名称。
 
 ```powershell
-dsh plugin --profile desktop add "github:tayvey/dsh-nudge#e2cce0677a58f607908894a4c145147778a65677"
+dsh plugin --profile desktop add "github:tayvey/dsh-nudge#63f98bdf4839b5cf6932720c79def3429f7ba9de"
 ```
 
 卸载时使用相同的 profile。
