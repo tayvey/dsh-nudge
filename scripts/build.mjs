@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 const { name } = JSON.parse(await readFile('package.json', 'utf8'))
 
 await build({
-  entryPoints: ['src/index.ts', 'src/monitor.ts', 'src/settings.ts', 'src/windows.ts'],
+  entryPoints: ['src/index.ts', 'src/monitor.ts', 'src/settings.ts', 'src/feed.ts'],
   outdir: 'lib',
   platform: 'node',
   format: 'esm',

@@ -1,4 +1,5 @@
 export const entryId = 'dsh-nudge'
+export const reminderPath = '/api/dsh-nudge/reminders'
 export const categories = [
   { id: 'success', label: '完成', hint: '本轮回复结束或目标完成' },
   { id: 'approval', label: '审批', hint: '需要授权或审阅计划' },

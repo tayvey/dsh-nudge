@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { createDelivery, type Delivery } from './delivery.js'
 import { categories, entryId, type Settings, type SwitchKey } from './settings.js'
 
 interface Snapshot {
@@ -14,11 +15,12 @@ interface ConfigForm {
 }
 
 interface ClientContext {
+  effect(start: () => () => void, label: string): void
   configForms: { get(id: string): ConfigForm }
   slots: {
     inject(name: string, register: () => () => void): void
-    register(options: { name: string; id: string; order: number; label: string },
-      component: React.ComponentType): () => void
+    register<P extends object>(options: { name: string; id: string; order?: number; label?: string },
+      component: React.ComponentType<P>): () => void
   }
 }
 
@@ -32,6 +34,21 @@ const card = {
 } satisfies React.CSSProperties
 const muted = { fontSize: 12, lineHeight: '20px', color: secondary }
 const accent = 'var(--dsw-alias-accent-primary, #3569df)'
+const sectionTitle = '任务提醒'
+const action = {
+  font: 'inherit', fontSize: 13, color: 'inherit', border, padding: '4px 10px',
+  borderRadius: 8, background: 'transparent', cursor: 'pointer',
+}
+
+function Bell({ size, active }: { size: number; active: boolean }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth={active ? 2 : 1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 2v2m-7 7a7 7 0 0 1 14 0c0 3 1 4.2 2 5.5a1 1 0 0 1-.8 1.5H3.8a1 1 0 0 1-.8-1.5C4 15.2 5 14 5 11Z" />
+      <path d="M9.8 21a3 3 0 0 0 4.4 0" />
+    </svg>
+  )
+}
 
 function Switch({ label, checked, disabled, onToggle }: {
   label: string; checked: boolean; disabled: boolean; onToggle: () => void
@@ -50,7 +67,8 @@ function Switch({ label, checked, disabled, onToggle }: {
   )
 }
 
-function SettingsPage({ form }: { form: ConfigForm }) {
+function SettingsPage({ form, delivery }: { form: ConfigForm; delivery: Delivery }) {
+  const messages = React.useSyncExternalStore(delivery.subscribe, delivery.getSnapshot)
   const subscribe = React.useCallback((notify: () => void) => form.subscribe(notify), [form])
   const snapshot = React.useSyncExternalStore(subscribe, () => form.getSnapshot())
   const [draft, setDraft] = React.useState<Partial<Settings>>({})
@@ -98,7 +116,17 @@ function SettingsPage({ form }: { form: ConfigForm }) {
   return (
     <section style={{ padding: '8px 0', minWidth: 0, fontSize: 14,
       color: 'var(--dsw-alias-label-primary, inherit)' }}>
-      <h2 style={{ margin: '0 0 20px', fontSize: 18, fontWeight: 500 }}>开发提醒</h2>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
+        <h2 style={{ margin: '0 auto 0 0', fontSize: 18, fontWeight: 500 }}>{sectionTitle}</h2>
+        <button type="button" disabled={settings.volume === 0}
+          style={{ ...action, opacity: settings.volume ? 1 : 0.5, cursor: settings.volume ? 'pointer' : 'default' }}
+          onClick={() => void delivery.previewSound(settings.volume)}>试听</button>
+        <button type="button" style={action} onClick={() => void delivery.testToast()}>测试通知</button>
+      </div>
+      <div role="status" style={muted}>
+        {Object.entries(messages).map(([key, message]) =>
+          message && <div key={key} style={{ marginBottom: 10 }}>{message}</div>)}
+      </div>
       <div style={card}>
         <table aria-label="各类提醒方式" style={{ borderCollapse: 'collapse', width: '100%',
           color: 'inherit', fontSize: 'inherit', tableLayout: 'fixed' }}>
@@ -159,7 +187,12 @@ function SettingsPage({ form }: { form: ConfigForm }) {
 export const inject = ['slots', 'configForms']
 export function apply(ctx: ClientContext) {
   const form = ctx.configForms.get(entryId)
+  const delivery = createDelivery()
+  ctx.effect(delivery.start, 'dsh-nudge: client reminders')
   ctx.slots.inject('settings.section', () => ctx.slots.register({
-    name: 'settings.section', id: entryId, order: 65, label: '开发提醒',
-  }, () => <SettingsPage form={form} />))
+    name: 'settings.section', id: entryId, order: 65, label: sectionTitle,
+  }, () => <SettingsPage form={form} delivery={delivery} />))
+  ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+    name: 'settings.section.icon', id: entryId,
+  }, Bell))
 }

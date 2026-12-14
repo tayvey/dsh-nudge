@@ -2,7 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Config } from '../lib/index.js'
 import { categories, outputFor } from '../lib/settings.js'
-import { chime, windowsRequest } from '../lib/windows.js'
+import { readFile, readdir } from 'node:fs/promises'
+import { Context } from '@deepseek-ai/cordis'
+import { openFeed } from '../lib/feed.js'
 
 test('eight independent switches and one bounded, shared volume are live settings', () => {
   const defaults = Config({})
@@ -24,7 +26,7 @@ test('eight independent switches and one bounded, shared volume are live setting
   }
 })
 
-test('zero volume preserves silent Windows notifications and avoids unnecessary processes', () => {
+test('zero volume preserves silent notifications and suppresses sound-only events', () => {
   const request = { category: 'approval', text: 'Waiting' }
   assert.deepEqual(outputFor(Config({ volume: 0 }), request), {
     volume: 0, toast: { title: 'dsh', body: 'Waiting' },
@@ -38,32 +40,43 @@ test('zero volume preserves silent Windows notifications and avoids unnecessary 
   assert.equal(outputFor(live, request).volume, 96)
 })
 
-test('all categories use the same WAV, scaled at the sample level', () => {
-  const samples = [0, 50, 100].map(chime)
-  const full = samples[2]
-  assert.equal(full.toString('ascii', 0, 4), 'RIFF')
-  assert.equal(full.toString('ascii', 8, 12), 'WAVE')
-  assert.equal(full.readUInt32LE(40), full.length - 44)
-  let peak = 0
-  for (let i = 44; i < full.length; i += 2) {
-    assert.equal(samples[0].readInt16LE(i), 0)
-    peak = Math.max(peak, Math.abs(full.readInt16LE(i)))
-    assert.ok(Math.abs(samples[1].readInt16LE(i) * 2 - full.readInt16LE(i)) <= 1)
+test('only one window receives a reminder, with desktop priority and no replay', async () => {
+  const host = new Context()
+  let route
+  host.connection = { fetch: { register: handler => { route = handler } } }
+  const send = openFeed(host)
+  async function connect(desktop) {
+    const controller = new AbortController()
+    const response = await route.fetch(new Request('https://app' + route.path + (desktop ? '?desktop=1' : ''), {
+      signal: controller.signal,
+    }))
+    assert.match(response.headers.get('cache-control'), /no-store/)
+    const reader = response.body.getReader()
+    const read = async () => new TextDecoder().decode((await reader.read()).value)
+    assert.equal(await read(), '\n')
+    return { reader, read, abort: () => controller.abort() }
   }
-  assert.ok(peak > 10000 && peak < 32767)
+  send({ volume: 1 })
+  const desktop = await connect(true)
+  const web = await connect(false)
+  const latest = await connect(true)
+  send({ volume: 2 })
+  assert.deepEqual(JSON.parse(await latest.read()), { volume: 2 })
+  latest.abort()
+  assert.ok((await latest.reader.read()).done)
+  send({ volume: 3 })
+  assert.deepEqual(JSON.parse(await desktop.read()), { volume: 3 })
+  await desktop.reader.cancel()
+  send({ volume: 4 })
+  assert.deepEqual(JSON.parse(await web.read()), { volume: 4 })
+  await host.fiber.dispose()
+  assert.ok((await web.reader.read()).done)
 })
 
-test('PowerShell receives only data via stdin and the toast has no system sound', () => {
-  const toast = { title: 'dsh · 研发 & <项目> "$name"', body: '请查看会话' }
-  const withToast = windowsRequest({ volume: 0, toast })
-  const soundOnly = windowsRequest({ volume: 50 })
-  const read = request => JSON.parse(Buffer.from(request.input, 'base64').toString('utf8'))
-  assert.deepEqual(withToast.args, soundOnly.args)
-  assert.deepEqual(read(withToast), { toast })
-  assert.deepEqual(read(soundOnly), { wave: chime(50).toString('base64') })
-  const script = withToast.args.at(-1)
-  assert.doesNotMatch(script, /"/)
-  const template = script.match(/\$doc\.LoadXml\('(.+)'\)/)[1].replaceAll("''", "'")
-  assert.match(template, /<audio silent='true'/)
-  assert.match(script, /CreateTextNode/)
+test('the shipped plugin has no shell or process launcher', async () => {
+  const lib = new URL('../lib/', import.meta.url)
+  for (const name of await readdir(lib)) {
+    const source = await readFile(new URL(name, lib), 'utf8')
+    assert.doesNotMatch(source, /powershell|child_process|execFile|cmd\.exe/i)
+  }
 })

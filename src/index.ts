@@ -2,9 +2,10 @@ import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { monitor } from './monitor.js'
 import { entryId, outputFor, type LiveConfig } from './settings.js'
-import { notifyWindows } from './windows.js'
+import { openFeed } from './feed.js'
 
 export const name = entryId
+export const inject = ['connection']
 
 function toggle(description: string) {
   return Schema.boolean().description(description).default(true).volatile()
@@ -24,13 +25,9 @@ export const Config = Schema.object({
 })
 
 export function apply(ctx: Context, config: LiveConfig) {
-  const lifetime = new AbortController()
-  ctx.effect(() => () => lifetime.abort(), 'dsh-nudge: stop Windows helpers')
+  const send = openFeed(ctx)
   monitor(ctx, reminder => {
     const output = outputFor(config, reminder)
-    if (!output) return
-    void notifyWindows(output, lifetime.signal).catch(error => {
-      if (!lifetime.signal.aborted) ctx.logger.warn('dsh-nudge: %s', String(error))
-    })
+    if (output) send(output)
   })
 }
