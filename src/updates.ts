@@ -9,10 +9,19 @@ const commitPattern = /^[0-9a-f]{40}$/
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const sourcePattern = /^(?:github:|git@github\.com:|(?:git\+)?(?:https?|ssh|git):\/\/(?:git@)?github\.com\/)tayvey\/dsh-nudge(?:\.git)?#[0-9a-f]{40}$/i
 
+export interface ReleaseTag {
+  name: string
+  version: string
+  sha: string
+}
+
+export type ReleaseNotes = { text: string } | { error: string }
+
 interface Release {
   version: string
   spec: string
   source: '正式版' | 'main'
+  tags: ReleaseTag[]
 }
 
 interface Bundle {
@@ -35,7 +44,7 @@ export interface PluginManager {
 
 type UpdateState =
   | { phase: 'idle' | 'checking' | 'installing' | 'message'; message: string }
-  | { phase: 'available' | 'manual'; message: string; release: Release }
+  | { phase: 'current' | 'available' | 'manual'; message: string; release: Release }
 
 class CheckError extends Error {}
 
@@ -48,18 +57,19 @@ function parts(version: string) {
   return values
 }
 
-function newer(version: string, installed: string) {
+function compareVersions(version: string, installed: string) {
   const left = parts(version)
   const right = parts(installed)
   const first = left.findIndex((part, index) => part !== right[index])
-  return first !== -1 && left[first]! > right[first]!
+  return first === -1 ? 0 : left[first]! - right[first]!
 }
 
-async function github(path: string, signal: AbortSignal, raw = false) {
+async function github(path: string, signal: AbortSignal, { raw = false, optional = false } = {}) {
   const response = await window.fetch(api + path, {
     signal, cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
     headers: { Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json' },
   })
+  if (optional && response.status === 404) return null
   if (response.status === 403 || response.status === 429) {
     throw new CheckError('GitHub 暂时限制了访问，请稍后再试。')
   }
@@ -69,19 +79,41 @@ async function github(path: string, signal: AbortSignal, raw = false) {
 
 // The tag list isn't sorted by semantic version. Look through every page
 // before deciding that the repository has no stable release.
-async function latestTag(signal: AbortSignal) {
-  let best: { version: string; sha: string } | undefined
+async function stableTags(signal: AbortSignal) {
+  const versions = new Map<string, ReleaseTag>()
   for (let page = 1; ; page++) {
     const tags = await github('/tags?per_page=100&page=' + page, signal)
     if (!Array.isArray(tags)) throw new CheckError('无法读取 GitHub 版本标签。')
     for (const tag of tags) {
       if (typeof tag?.name !== 'string') throw new CheckError('无法识别 GitHub 版本标签。')
       const version = tag.name.replace(/^v/, '')
-      if (!versionPattern.test(version)) continue
-      if (!best || newer(version, best.version)) best = { version, sha: tag.commit?.sha }
+      if (!versionPattern.test(version) || versions.has(version)) continue
+      versions.set(version, { name: tag.name, version, sha: tag.commit?.sha })
     }
-    if (tags.length < 100) return best
+    if (tags.length < 100) break
   }
+  return [...versions.values()].sort((a, b) => compareVersions(b.version, a.version))
+}
+
+async function readNotes(tag: ReleaseTag, signal: AbortSignal): Promise<string> {
+  const release = await github('/releases/tags/' + tag.name, signal, { optional: true })
+  if (release && release.tag_name !== tag.name) throw new CheckError('更新说明与所选版本不一致。')
+  if (typeof release?.body === 'string' && release.body.trim()) return release.body.trim()
+
+  // Older versions only have an annotated Git tag. The tag object and the
+  // commit it describes have different SHAs.
+  const ref = await github('/git/ref/tags/' + tag.name, signal)
+  if (ref?.object?.type === 'commit') return ''
+  if (ref?.object?.type !== 'tag' || !commitPattern.test(ref.object.sha)) {
+    throw new CheckError('无法读取版本标签。')
+  }
+  const annotation = await github('/git/tags/' + ref.object.sha, signal)
+  if (annotation?.tag !== tag.name || annotation.object?.type !== 'commit' || annotation.object.sha !== tag.sha) {
+    throw new CheckError('版本标签已变更，请重新检查更新。')
+  }
+  const text = typeof annotation.message === 'string' ? annotation.message.trim() : ''
+  const [title, ...body] = text.split(/\r?\n/)
+  return title === entryId + ' ' + tag.name || title === tag.name ? body.join('\n').trim() : text
 }
 
 const reinstall = '当前安装方式不支持直接更新。请先复制新版地址，在「插件」中卸载旧版，再用此地址安装。'
@@ -106,7 +138,8 @@ export function createUpdates(manager: () => PluginManager | undefined) {
   // failures must never switch users to an unreleased commit.
   async function latest(): Promise<Release> {
     const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(10000)])
-    const tag = await latestTag(signal)
+    const tags = await stableTags(signal)
+    const tag = tags[0]
     let sha = tag?.sha
     if (!tag) {
       const ref = await github('/git/ref/heads/main', signal)
@@ -118,7 +151,7 @@ export function createUpdates(manager: () => PluginManager | undefined) {
     const spec = 'github:' + repository + '#' + sha
     const source = tag ? '正式版' : 'main'
     if (cached?.spec !== spec) {
-      const pkg = await github('/contents/package.json?ref=' + sha, signal, true)
+      const pkg = await github('/contents/package.json?ref=' + sha, signal, { raw: true })
       if (pkg?.name !== entryId || typeof pkg.version !== 'string' || !pkg.dsh?.bundle?.patch) {
         throw new CheckError('GitHub 上的插件信息不完整，请稍后重试。')
       }
@@ -126,7 +159,16 @@ export function createUpdates(manager: () => PluginManager | undefined) {
       cached = { spec, version: pkg.version }
     }
     if (tag && tag.version !== cached.version) throw new CheckError('版本标签与插件版本不一致，已停止更新。')
-    return { ...cached, source }
+    return { ...cached, source, tags }
+  }
+
+  async function loadNotes(tag: ReleaseTag, cancelled: AbortSignal): Promise<ReleaseNotes> {
+    const signal = AbortSignal.any([lifetime.signal, cancelled, AbortSignal.timeout(10000)])
+    try {
+      return { text: await readNotes(tag, signal) }
+    } catch (error) {
+      return { error: error instanceof CheckError ? error.message : '读取更新内容失败，请检查网络后重试。' }
+    }
   }
 
   async function check() {
@@ -135,9 +177,10 @@ export function createUpdates(manager: () => PluginManager | undefined) {
     let release: Release
     try {
       release = await latest()
-      if (!newer(release.version, currentVersion)) {
-        return message(release.version === currentVersion ? '已是最新版本 · ' + release.source
-          : '当前版本高于 ' + release.source + ' v' + release.version + '，无需更新。')
+      if (compareVersions(release.version, currentVersion) <= 0) {
+        return publish({ phase: 'current', release, message: release.version === currentVersion
+          ? '已是最新版本 · ' + release.source
+          : '当前版本高于 ' + release.source + ' v' + release.version + '，无需更新。' })
       }
     } catch (error) {
       return message(error instanceof CheckError ? error.message : '检查更新失败，请检查网络和 GitHub 代理后重试。')
@@ -193,7 +236,7 @@ export function createUpdates(manager: () => PluginManager | undefined) {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
-    check, install,
+    check, install, loadNotes,
     dispose: () => lifetime.abort(),
   }
 }

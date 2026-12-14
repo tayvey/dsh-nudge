@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { createDelivery, type Delivery } from './delivery.js'
 import { categories, defaultTones, entryId, toneIds, toneLabels, type Settings, type SwitchKey, type Tone } from './settings.js'
-import { createUpdates, currentVersion, type PluginManager, type Updates } from './updates.js'
+import { createUpdates, currentVersion, type PluginManager, type ReleaseNotes, type ReleaseTag, type Updates } from './updates.js'
 
 interface Snapshot {
   status: 'loading' | 'ready' | 'unavailable'
@@ -69,6 +69,52 @@ function Switch({ label, checked, disabled, onToggle }: {
   )
 }
 
+function NotesPanel({ tags, updates }: { tags: ReleaseTag[]; updates: Updates }) {
+  const id = React.useId()
+  const [open, setOpen] = React.useState(false)
+  const [tag, setTag] = React.useState(tags[0]!)
+  const [cache, setCache] = React.useState<Record<string, ReleaseNotes | undefined>>({})
+  const notes = cache[tag.name]
+
+  React.useEffect(() => {
+    if (!open || notes) return
+    const controller = new AbortController()
+    void updates.loadNotes(tag, controller.signal).then(result => {
+      if (!controller.signal.aborted) setCache(previous => ({ ...previous, [tag.name]: result }))
+    })
+    return () => controller.abort()
+  }, [open, notes, tag, updates])
+
+  return (
+    <>
+      <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}
+        style={{ font: 'inherit', color: accent, cursor: 'pointer', padding: 0, border: 0, background: 'none' }}>
+        {open ? '收起更新内容' : '查看更新内容'}
+      </button>
+      <div id={id} hidden={!open} style={{ ...card, padding: '10px 14px', flex: '0 0 100%', minWidth: 0,
+        boxSizing: 'border-box', color: 'var(--dsw-alias-label-primary, inherit)', fontSize: 13 }}>
+        {open && <>
+          {tags.length > 1
+            ? <select aria-label="更新内容版本" value={tag.name} style={{ ...action, padding: '2px 6px' }}
+                onChange={event => setTag(tags[event.currentTarget.selectedIndex]!)}>
+                {tags.map(item => <option key={item.name} value={item.name} style={{ background: 'Canvas', color: 'CanvasText' }}>
+                  v{item.version}{item.version === currentVersion ? '（当前）' : item === tags[0] ? '（最新）' : ''}
+                </option>)}
+              </select>
+            : <strong>v{tag.version}</strong>}
+          <div role="status" style={{ marginTop: 6, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere',
+            maxHeight: 240, overflowY: 'auto', userSelect: 'text' }}>
+            {!notes ? '正在读取更新内容…' : 'error' in notes
+              ? <>{notes.error} <button type="button" style={action}
+                  onClick={() => setCache({ ...cache, [tag.name]: undefined })}>重试</button></>
+              : notes.text || '此版本暂无更新说明。'}
+          </div>
+        </>}
+      </div>
+    </>
+  )
+}
+
 function UpdatePanel({ updates, delivery }: { updates: Updates; delivery: Delivery }) {
   const state = React.useSyncExternalStore(updates.subscribe, updates.getSnapshot)
   const [copyStatus, setCopyStatus] = React.useState('')
@@ -92,12 +138,12 @@ function UpdatePanel({ updates, delivery }: { updates: Updates; delivery: Delive
         <button type="button" disabled={busy} style={{ ...action, opacity: busy ? 0.55 : 1 }}
           onClick={() => { setCopyStatus(''); void updates.check() }}>检查更新</button>
       </div>
-      <div role="status" style={{ ...muted, marginTop: 5 }}>
-        {'release' in state &&
+      <div style={{ ...muted, marginTop: 5 }}>
+        {(state.phase === 'available' || state.phase === 'manual') &&
           <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, margin: '12px 0 5px' }}>
-            <strong style={{ flex: 1, color: 'var(--dsw-alias-label-primary, inherit)', fontSize: 14 }}>
+            <div role="status" style={{ flex: 1, color: 'var(--dsw-alias-label-primary, inherit)', fontSize: 14, fontWeight: 600 }}>
               发现新版本 v{state.release.version} · {state.release.source}
-            </strong>
+            </div>
             {state.phase === 'available'
               ? <button type="button" style={{ ...action, background: accent, color: '#fff', borderColor: 'transparent' }}
                 onClick={() => void updates.install()}>更新至 v{state.release.version}</button>
@@ -105,7 +151,11 @@ function UpdatePanel({ updates, delivery }: { updates: Updates; delivery: Delive
                   {copyStatus || '复制安装地址'}
                 </button>}
           </div>}
-        {state.message}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 10px', alignItems: 'baseline' }}>
+          <span role="status">{state.message}</span>
+          {'release' in state && state.release.tags.length > 0 &&
+            <NotesPanel tags={state.release.tags} updates={updates} />}
+        </div>
         {state.phase === 'manual' && <code style={{ display: 'block', userSelect: 'all', overflowWrap: 'anywhere',
           border, borderRadius: 6, padding: '4px 8px', marginTop: 5 }}>{state.release.spec}</code>}
       </div>

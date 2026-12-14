@@ -248,6 +248,7 @@ test('entry checks once, no stable tag uses main, manual checks and re-entry ref
   })
   assert.match(document.body.textContent, /已是最新版本 · main/)
   assert.ok(document.body.textContent.includes('v' + pkg.version))
+  assert.equal(previewButton('查看更新内容'), undefined)
   assert.deepEqual(checks, [firstTags, mainRef, manifest])
   await React.act(() => publish({ writable: false }))
   assert.equal(checks.length, 3)
@@ -263,6 +264,130 @@ test('a stable tag on the current version takes precedence over all untagged mai
   assert.deepEqual(checks, [firstTags, manifest])
   assert.match(document.body.textContent, /已是最新版本 · 正式版/)
   assert.doesNotMatch(document.body.textContent, /更新至/)
+})
+
+test('release notes are on demand, plain text and independent from the installation target', async t => {
+  const manager = pluginManager('github:tayvey/dsh-nudge#' + 'b'.repeat(40))
+  const oldTag = 'v' + pkg.version
+  const tags = [tag(oldTag), tag('v99.0.0-rc.1'), tag(nextVersion), tag('nightly')]
+  const fixture = githubFixture({ tags, version: nextVersion })
+  const body = '新增试听功能。\n<img src="https://example.com/">'
+  const { checks, writes } = await renderSettings(t, { manager, github: (path, options) => {
+    if (path === '/releases/tags/' + nextVersion) return Response.json({ tag_name: nextVersion, body })
+    if (path === '/releases/tags/' + oldTag) return Response.json({ tag_name: oldTag, body: '已安装版本的说明' })
+    return fixture(path, options)
+  } })
+  assert.deepEqual(checks, [firstTags, manifest])
+  const view = previewButton('查看更新内容')
+  assert.equal(view.getAttribute('aria-expanded'), 'false')
+  await React.act(async () => view.click())
+  assert.equal(view.getAttribute('aria-expanded'), 'true')
+  assert.ok(document.body.textContent.includes(body))
+  assert.equal(document.querySelector('img'), null)
+  assert.deepEqual(checks.slice(2), ['/releases/tags/' + nextVersion])
+  const versions = document.querySelector('select[aria-label="更新内容版本"]')
+  assert.deepEqual([...versions.options].map(option => option.value), [nextVersion, oldTag])
+  await React.act(async () => {
+    versions.value = oldTag
+    versions.dispatchEvent(new window.Event('change', { bubbles: true }))
+  })
+  assert.match(document.body.textContent, /已安装版本的说明/)
+  assert.ok(!document.body.textContent.includes(body))
+  await React.act(async () => view.click())
+  assert.doesNotMatch(document.body.textContent, /已安装版本的说明/)
+  await React.act(async () => view.click())
+  assert.equal(checks.length, 4)
+  assert.deepEqual(writes, [])
+  assert.deepEqual(manager.calls, [])
+  await React.act(async () => previewButton('更新至 v' + nextVersion).click())
+  assert.deepEqual(manager.calls, [[pkg.name, nextVersion, { spec: pinned }]])
+})
+
+test('the installed release can show its annotated tag when no GitHub Release exists', async t => {
+  const name = 'v' + pkg.version
+  const sha = 'b'.repeat(40)
+  const fixture = githubFixture({ tags: [tag(name)] })
+  const { checks } = await renderSettings(t, { github: (path, options) => {
+    if (path === '/releases/tags/' + name) return new Response(null, { status: 404 })
+    if (path === '/git/ref/tags/' + name) return Response.json({ object: { type: 'tag', sha } })
+    if (path === '/git/tags/' + sha) return Response.json({
+      tag: name, object: { type: 'commit', sha: head }, message: 'dsh-nudge ' + name + '\n\n插件管理页显示「任务提醒」。\n',
+    })
+    return fixture(path, options)
+  } })
+  await React.act(async () => previewButton('查看更新内容').click())
+  assert.match(document.body.textContent, /已是最新版本 · 正式版/)
+  assert.match(document.body.textContent, /插件管理页显示「任务提醒」。/)
+  assert.ok(!document.body.textContent.includes('dsh-nudge ' + name))
+  assert.deepEqual(checks.slice(2), ['/releases/tags/' + name, '/git/ref/tags/' + name, '/git/tags/' + sha])
+})
+
+test('manual updates still work with rate limits, a retry and a tag without notes', async t => {
+  const name = 'v' + nextVersion
+  const fixture = githubFixture({ tags: [tag(name)], version: nextVersion })
+  let limited = true
+  const { checks } = await renderSettings(t, { github: (path, options) => {
+    if (path === '/releases/tags/' + name) {
+      return limited ? new Response(null, { status: 429 }) : Response.json({ tag_name: name, body: '  ' })
+    }
+    if (path === '/git/ref/tags/' + name) return Response.json({ object: { type: 'commit', sha: head } })
+    return fixture(path, options)
+  } })
+  await React.act(async () => previewButton('查看更新内容').click())
+  assert.match(document.body.textContent, /限制了访问/)
+  assert.equal(checks.length, 3)
+  limited = false
+  await React.act(async () => previewButton('重试').click())
+  assert.match(document.body.textContent, /暂无更新说明/)
+  assert.ok(previewButton('复制安装地址'))
+  assert.equal(document.querySelector('code').textContent, pinned)
+})
+
+test('notes for another release or a moved tag are never shown as the selected version', async t => {
+  const name = 'v' + pkg.version
+  const fixture = githubFixture({ tags: [tag(name)] })
+  const sha = 'c'.repeat(40)
+  let moved = false
+  await renderSettings(t, { github: (path, options) => {
+    if (path === '/releases/tags/' + name) {
+      return moved ? new Response(null, { status: 404 }) : Response.json({ tag_name: 'v9.0.0', body: '其他版本的说明' })
+    }
+    if (path === '/git/ref/tags/' + name) return Response.json({ object: { type: 'tag', sha } })
+    if (path === '/git/tags/' + sha) return Response.json({
+      tag: name, object: { type: 'commit', sha: 'b'.repeat(40) }, message: '其他提交的说明',
+    })
+    return fixture(path, options)
+  } })
+  await React.act(async () => previewButton('查看更新内容').click())
+  assert.match(document.body.textContent, /所选版本不一致/)
+  assert.doesNotMatch(document.body.textContent, /其他版本的说明/)
+  moved = true
+  await React.act(async () => previewButton('重试').click())
+  assert.match(document.body.textContent, /标签已变更/)
+  assert.doesNotMatch(document.body.textContent, /其他提交的说明/)
+})
+
+test('rechecking cancels pending notes and a late response cannot replace the new version', async t => {
+  let fixture = githubFixture({ tags: [tag('v' + nextVersion)], version: nextVersion })
+  let signal
+  const pending = Promise.withResolvers()
+  await renderSettings(t, { github: (path, options) => {
+    if (path === '/releases/tags/v' + nextVersion) {
+      signal = options.signal
+      return pending.promise
+    }
+    if (path === '/releases/tags/v' + pkg.version) return Response.json({ tag_name: 'v' + pkg.version, body: '当前版本说明' })
+    return fixture(path, options)
+  } })
+  await React.act(async () => previewButton('查看更新内容').click())
+  assert.match(document.body.textContent, /正在读取更新内容/)
+  fixture = githubFixture({ tags: [tag('v' + pkg.version, 'c'.repeat(40))], sha: 'c'.repeat(40) })
+  await React.act(async () => previewButton('检查更新').click())
+  assert.equal(signal.aborted, true)
+  await React.act(async () => previewButton('查看更新内容').click())
+  await React.act(async () => pending.resolve(Response.json({ tag_name: 'v' + nextVersion, body: '过期说明' })))
+  assert.match(document.body.textContent, /当前版本说明/)
+  assert.doesNotMatch(document.body.textContent, /过期说明/)
 })
 
 test('a first tag replaces a newer main offer on the next check without restarting the client', async t => {
