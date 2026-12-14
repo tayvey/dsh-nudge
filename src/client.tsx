@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { createDelivery, type Delivery } from './delivery.js'
-import { categories, entryId, type Settings, type SwitchKey } from './settings.js'
+import { categories, defaultTones, entryId, toneIds, toneLabels, type Settings, type SwitchKey, type Tone } from './settings.js'
+import { createUpdates, currentVersion, type PluginManager, type Updates } from './updates.js'
 
 interface Snapshot {
   status: 'loading' | 'ready' | 'unavailable'
@@ -15,6 +16,7 @@ interface ConfigForm {
 }
 
 interface ClientContext {
+  get(name: 'remote.pluginManager'): PluginManager | undefined
   effect(start: () => () => void, label: string): void
   configForms: { get(id: string): ConfigForm }
   slots: {
@@ -67,7 +69,51 @@ function Switch({ label, checked, disabled, onToggle }: {
   )
 }
 
-function SettingsPage({ form, delivery }: { form: ConfigForm; delivery: Delivery }) {
+function UpdatePanel({ updates, delivery }: { updates: Updates; delivery: Delivery }) {
+  const state = React.useSyncExternalStore(updates.subscribe, updates.getSnapshot)
+  const [copyStatus, setCopyStatus] = React.useState('')
+  const busy = state.phase === 'checking' || state.phase === 'installing'
+  React.useEffect(() => { void updates.check() }, [updates])
+
+  const copy = async (spec: string) => {
+    try {
+      await window.navigator.clipboard.writeText(spec)
+      setCopyStatus('已复制')
+    } catch {
+      setCopyStatus('请手动复制下方地址')
+    }
+  }
+  return (
+    <div style={{ marginBottom: 14 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <h2 style={{ margin: 0, fontSize: 18, fontWeight: 500 }}>{sectionTitle}</h2>
+        <span style={{ ...muted, marginRight: 'auto' }} aria-label={'当前版本 ' + currentVersion}>v{currentVersion}</span>
+        <button type="button" style={action} onClick={() => void delivery.testToast()}>测试通知</button>
+        <button type="button" disabled={busy} style={{ ...action, opacity: busy ? 0.55 : 1 }}
+          onClick={() => { setCopyStatus(''); void updates.check() }}>检查更新</button>
+      </div>
+      <div role="status" style={{ ...muted, marginTop: 5 }}>
+        {'release' in state &&
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, margin: '12px 0 5px' }}>
+            <strong style={{ flex: 1, color: 'var(--dsw-alias-label-primary, inherit)', fontSize: 14 }}>
+              发现新版本 v{state.release.version} · {state.release.source}
+            </strong>
+            {state.phase === 'available'
+              ? <button type="button" style={{ ...action, background: accent, color: '#fff', borderColor: 'transparent' }}
+                onClick={() => void updates.install()}>更新至 v{state.release.version}</button>
+              : <button type="button" style={action} onClick={() => void copy(state.release.spec)}>
+                  {copyStatus || '复制安装地址'}
+                </button>}
+          </div>}
+        {state.message}
+        {state.phase === 'manual' && <code style={{ display: 'block', userSelect: 'all', overflowWrap: 'anywhere',
+          border, borderRadius: 6, padding: '4px 8px', marginTop: 5 }}>{state.release.spec}</code>}
+      </div>
+    </div>
+  )
+}
+
+function SettingsPage({ form, delivery, updates }: { form: ConfigForm; delivery: Delivery; updates: Updates }) {
   const messages = React.useSyncExternalStore(delivery.subscribe, delivery.getSnapshot)
   const subscribe = React.useCallback((notify: () => void) => form.subscribe(notify), [form])
   const snapshot = React.useSyncExternalStore(subscribe, () => form.getSnapshot())
@@ -102,8 +148,9 @@ function SettingsPage({ form, delivery }: { form: ConfigForm; delivery: Delivery
   }, [save])
   React.useEffect(() => flushVolume, [flushVolume])
 
+  const header = <UpdatePanel updates={updates} delivery={delivery} />
   if (snapshot.status !== 'ready' || !snapshot.value) {
-    return <p role="status">{snapshot.status === 'loading' ? '正在读取提醒设置…' : '当前配置未提供提醒设置。'}</p>
+    return <section>{header}<p role="status">{snapshot.status === 'loading' ? '正在读取提醒设置…' : '当前配置未提供提醒设置。'}</p></section>
   }
   const settings = { ...snapshot.value, ...draft }
   const readOnly = !snapshot.writable
@@ -116,43 +163,69 @@ function SettingsPage({ form, delivery }: { form: ConfigForm; delivery: Delivery
   return (
     <section style={{ padding: '8px 0', minWidth: 0, fontSize: 14,
       color: 'var(--dsw-alias-label-primary, inherit)' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
-        <h2 style={{ margin: '0 auto 0 0', fontSize: 18, fontWeight: 500 }}>{sectionTitle}</h2>
-        <button type="button" disabled={settings.volume === 0}
-          style={{ ...action, opacity: settings.volume ? 1 : 0.5, cursor: settings.volume ? 'pointer' : 'default' }}
-          onClick={() => void delivery.previewSound(settings.volume)}>试听</button>
-        <button type="button" style={action} onClick={() => void delivery.testToast()}>测试通知</button>
-      </div>
+      {header}
       <div role="status" style={muted}>
         {Object.entries(messages).map(([key, message]) =>
           message && <div key={key} style={{ marginBottom: 10 }}>{message}</div>)}
       </div>
-      <div style={card}>
+      <div style={{ ...card, overflowX: 'auto' }}>
         <table aria-label="各类提醒方式" style={{ borderCollapse: 'collapse', width: '100%',
-          color: 'inherit', fontSize: 'inherit', tableLayout: 'fixed' }}>
+          color: 'inherit', fontSize: 'inherit', tableLayout: 'fixed', minWidth: 418 }}>
           <thead>
             <tr style={{ ...muted, height: 42 }}>
               <th scope="col" style={{ textAlign: 'left', fontWeight: 500 }}>提醒类型</th>
-              <th scope="col" style={{ width: '22%', fontWeight: 500 }}>提示音</th>
-              <th scope="col" style={{ width: '26%', fontWeight: 500 }}>Windows 通知</th>
+              <th scope="col" style={{ width: 58, fontWeight: 500 }}>提示音</th>
+              <th scope="col" style={{ width: 144, fontWeight: 500 }}>音效与试听</th>
+              <th scope="col" style={{ width: 96, fontWeight: 500 }}>Windows 通知</th>
             </tr>
           </thead>
           <tbody>
-            {categories.map(({ id, label, hint }) =>
-              <tr key={id} style={{ borderTop: border }}>
-                <th scope="row" style={{ padding: '13px 0', textAlign: 'left', fontWeight: 500 }}>
-                  {label}
-                  <div style={{ ...muted, marginTop: 3, fontWeight: 400 }}>{hint}</div>
-                </th>
-                {(['Sound', 'Toast'] as const).map(channel => {
-                  const key = `${id}${channel}` as const
-                  return <td key={key} style={{ textAlign: 'center' }}>
-                    <Switch label={label + (channel === 'Sound' ? '提示音' : ' Windows 通知')}
-                      checked={settings[key]} disabled={readOnly || draft[key] !== undefined}
-                      onToggle={() => toggle(key)} />
+            {categories.map(({ id, label, hint }) => {
+              const sound = `${id}Sound` as const
+              const toast = `${id}Toast` as const
+              const toneKey = `${id}Tone` as const
+              const tone = settings[toneKey] ?? defaultTones[id]
+              return (
+                <tr key={id} style={{ borderTop: border }}>
+                  <th scope="row" style={{ padding: '13px 0', textAlign: 'left', fontWeight: 500 }}>
+                    {label}
+                    <div style={{ ...muted, marginTop: 3, fontWeight: 400 }}>{hint}</div>
+                  </th>
+                  <td style={{ textAlign: 'center' }}>
+                    <Switch label={label + '提示音'} checked={settings[sound]}
+                      disabled={readOnly || draft[sound] !== undefined} onToggle={() => toggle(sound)} />
                   </td>
-                })}
-              </tr>)}
+                  <td>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
+                      <select aria-label={label + '音效'} value={tone} disabled={readOnly || draft[toneKey] !== undefined}
+                        style={{ ...action, padding: '4px 5px', height: 30, width: 98, cursor: readOnly ? 'default' : 'pointer' }}
+                        onChange={event => {
+                          const value = event.currentTarget.value as Tone
+                          setDraft(current => ({ ...current, [toneKey]: value }))
+                          void save(toneKey, value)
+                        }}>
+                        {toneIds.map(key => <option key={key} value={key} style={{ background: 'Canvas', color: 'CanvasText' }}>
+                          {toneLabels[key]}
+                        </option>)}
+                      </select>
+                      <button type="button" aria-label={'试听' + label + '提示音'} disabled={settings.volume === 0}
+                        title={settings.volume ? '试听' + toneLabels[tone] : '音量为 0%，请先调高音量'}
+                        style={{ ...action, width: 30, height: 30, padding: 0, display: 'grid', placeItems: 'center',
+                          opacity: settings.volume ? 1 : 0.5, cursor: settings.volume ? 'pointer' : 'default' }}
+                        onClick={() => void delivery.previewSound(settings.volume, tone)}>
+                        <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                          <path d="M4 3.2a.9.9 0 0 1 1.36-.77l8 4.8a.9.9 0 0 1 0 1.54l-8 4.8A.9.9 0 0 1 4 12.8Z" />
+                        </svg>
+                      </button>
+                    </div>
+                  </td>
+                  <td style={{ textAlign: 'center' }}>
+                    <Switch label={label + ' Windows 通知'} checked={settings[toast]}
+                      disabled={readOnly || draft[toast] !== undefined} onToggle={() => toggle(toast)} />
+                  </td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
       </div>
@@ -175,7 +248,7 @@ function SettingsPage({ form, delivery }: { form: ConfigForm; delivery: Delivery
           </span>
         </label>
         <div style={{ ...muted, marginTop: 8 }}>
-          四类提醒共用同一种提示音。调至 0% 时，Windows 通知仍按上方设置显示。
+          四类提醒共用此音量。调至 0% 会静音，Windows 通知仍按上方设置显示。
         </div>
       </div>
       {readOnly && <p role="status">当前配置为只读。</p>}
@@ -188,10 +261,14 @@ export const inject = ['slots', 'configForms']
 export function apply(ctx: ClientContext) {
   const form = ctx.configForms.get(entryId)
   const delivery = createDelivery()
-  ctx.effect(delivery.start, 'dsh-nudge: client reminders')
+  const updates = createUpdates(() => ctx.get('remote.pluginManager'))
+  ctx.effect(() => {
+    const stop = delivery.start()
+    return () => { updates.dispose(); stop() }
+  }, 'dsh-nudge: client reminders')
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: entryId, order: 65, label: sectionTitle,
-  }, () => <SettingsPage form={form} delivery={delivery} />))
+  }, () => <SettingsPage form={form} delivery={delivery} updates={updates} />))
   ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
     name: 'settings.section.icon', id: entryId,
   }, Bell))

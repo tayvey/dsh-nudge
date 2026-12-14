@@ -1,27 +1,14 @@
-import { reminderPath, type Output } from './settings.js'
+import { reminderPath, type Output, type Tone } from './settings.js'
+import { createChime } from './tones.js'
 
 type Channel = 'connection' | 'sound' | 'toast'
 type Status = Partial<Record<Channel, string>>
 const toastHelp = '请检查 Windows 中 DSH NEXT 的通知横幅权限和免打扰设置。'
 
-// Synthesize one soft 450 ms chime. The gain belongs only to this playback.
-function createChime(audio: AudioContext) {
-  const rate = 22050
-  const buffer = audio.createBuffer(1, Math.round(rate * 0.45), rate)
-  const samples = buffer.getChannelData(0)
-  for (let i = 0; i < samples.length; i++) {
-    const t = i / rate
-    const envelope = Math.min(1, t / 0.008, (samples.length - 1 - i) / 440) * Math.exp(-8 * t)
-    const phase = 2 * Math.PI * 880 * t
-    samples[i] = envelope * (0.8 * Math.sin(phase) + 0.2 * Math.sin(1.5 * phase)) * 0.8
-  }
-  return buffer
-}
-
 export function createDelivery() {
   const desktop = window.location.protocol === 'dsh-app:'
   let audio: AudioContext | undefined
-  let chime: AudioBuffer | undefined
+  const chimes = new Map<Tone, AudioBuffer>()
   let resuming: Promise<void> | undefined
   let disposed = false
   let status: Status = {}
@@ -34,7 +21,7 @@ export function createDelivery() {
     for (const update of subscribers) update()
   }
 
-  async function play(volume: number, preview = false) {
+  async function play(volume: number, tone: Tone, preview = false) {
     if (disposed || volume <= 0) return
     try {
       audio ??= new window.AudioContext()
@@ -42,7 +29,7 @@ export function createDelivery() {
         // Autoplay may remain blocked until a user gesture. Don't accumulate a
         // queue of reminders to play when the user finally clicks Preview.
         if (resuming && !preview) return
-        report('sound', '请点击「试听」启用提示音。')
+        report('sound', '请点击任一行的试听按钮启用提示音。')
         const start = performance.now()
         const attempt = audio.resume()
         resuming = attempt
@@ -56,7 +43,11 @@ export function createDelivery() {
         }
       }
       if (audio.state !== 'running') throw new Error('audio unavailable')
-      chime ??= createChime(audio)
+      let chime = chimes.get(tone)
+      if (!chime) {
+        chime = createChime(audio, tone)
+        chimes.set(tone, chime)
+      }
       const source = audio.createBufferSource()
       const gain = audio.createGain()
       gain.gain.value = Math.min(volume, 100) / 100
@@ -100,7 +91,7 @@ export function createDelivery() {
 
   function deliver(output: Output) {
     if (output.toast) void show(output.toast)
-    if (output.volume > 0) void play(output.volume)
+    if (output.volume > 0) void play(output.volume, output.tone ?? 'classic')
   }
 
   const lifetime = new AbortController()
@@ -159,7 +150,7 @@ export function createDelivery() {
       subscribers.add(update)
       return () => subscribers.delete(update)
     },
-    previewSound: (volume: number) => play(volume, true),
+    previewSound: (volume: number, tone: Tone) => play(volume, tone, true),
     testToast: () => show({ title: 'dsh · 任务提醒', body: '这是一条测试通知。' }, true),
   }
 }

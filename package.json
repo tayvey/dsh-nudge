@@ -1,6 +1,6 @@
 {
   "name": "dsh-nudge",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "license": "MIT",
   "description": "在 dsh 等待审批、提问、执行完成或异常时播放提示音并发送 Windows 通知",
   "type": "module",

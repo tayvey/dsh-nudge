@@ -1,23 +1,33 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Config } from '../lib/index.js'
-import { categories, outputFor } from '../lib/settings.js'
+import { categories, defaultTones, outputFor, toneIds } from '../lib/settings.js'
 import { readFile, readdir } from 'node:fs/promises'
 import { Context } from '@deepseek-ai/cordis'
 import { openFeed } from '../lib/feed.js'
 
-test('eight independent switches and one bounded, shared volume are live settings', () => {
+test('eight independent switches, four tones and one bounded, shared volume are live settings', () => {
   const defaults = Config({})
-  assert.equal(Object.keys(defaults).length, 9)
+  assert.equal(Object.keys(defaults).length, 13)
   assert.equal(defaults.volume.get(), 60)
   for (const volume of [-1, 1.5, 101]) assert.throws(() => Config({ volume }))
   for (const { id } of categories) {
+    assert.equal(defaults[id + 'Tone'].get(), defaultTones[id])
+    assert.throws(() => Config({ [id + 'Tone']: 'missing' }))
+    for (const tone of toneIds) {
+      const config = Config({ [id + 'Tone']: tone })
+      for (const { id: category } of categories) {
+        const output = outputFor(config, { category, text: 'Message' })
+        assert.equal(output.tone, category === id ? tone : defaultTones[category])
+      }
+    }
     for (const sound of [true, false]) {
       for (const toast of [true, false]) {
         const config = Config({ [id + 'Sound']: sound, [id + 'Toast']: toast, volume: 34 })
         for (const { id: category } of categories) {
           const output = outputFor(config, { category, text: 'Message' })
           assert.equal(output?.volume ?? 0, category === id && !sound ? 0 : 34)
+          assert.equal(output?.tone, category === id && !sound ? undefined : defaultTones[category])
           assert.equal(Boolean(output?.toast), category !== id || toast)
           if (!sound && !toast && category === id) assert.equal(output, undefined)
         }
