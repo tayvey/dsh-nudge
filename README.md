@@ -23,25 +23,21 @@ Windows 通知本身静音。比如关闭「审批」提示音、保留「审批
 
 ### 从 GitHub 安装最新正式版
 
-在 dsh 的插件安装入口粘贴下方完整地址，即可安装正式版 **v0.3.0**。安装后可在 **设置 → 任务提醒** 中查看版本号，后续有新版时可直接更新。
-
-```text
-github:tayvey/dsh-nudge#b184f916ee9bc6eda6f5cca5dc582bae9a35354c
-```
+1. 打开 GitHub 上的[最新正式版](https://github.com/tayvey/dsh-nudge/releases/latest)。
+2. 在发布说明的「本版本安装地址」下，复制以 `github:tayvey/dsh-nudge#` 开头的完整一行。
+3. 在 dsh 的插件安装入口粘贴该地址并安装。安装后可在 **设置 → 任务提醒** 中查看版本号，后续有新版时可直接更新。
 
 **请保留 `#` 和后面完整的 40 位提交哈希。**
 
 - 只填仓库地址会安装 `main` 分支的最新代码，可能包含尚未发布的改动。
 - 省略哈希、只填短哈希，或改用分支名、版本标签、版本范围，都会导致 dsh `0.3.0-rc.2` 无法直接更新插件。仍然可以检查更新，但发现新版后需要[手动卸载重装](#检查和安装更新)。
 
-若你正在阅读旧版文档，请从[仓库首页](https://github.com/tayvey/dsh-nudge#从-github-安装最新正式版)复制最新正式版的安装地址。
-
 ### 通过命令行安装和卸载
 
-也可以在命令行安装同一正式版。按需把 `desktop` 换成实际的 profile 名称。
+在 PowerShell 中运行以下命令，按提示粘贴[最新正式版](https://github.com/tayvey/dsh-nudge/releases/latest)发布说明中的完整安装地址。按需把 `desktop` 换成实际的 profile 名称。
 
 ```powershell
-dsh plugin --profile desktop add "github:tayvey/dsh-nudge#b184f916ee9bc6eda6f5cca5dc582bae9a35354c"
+dsh plugin --profile desktop add (Read-Host "请粘贴完整安装地址")
 ```
 
 卸载时使用相同的 profile。
@@ -100,11 +96,16 @@ npm test
 
 `npm test` 会先重新构建，再模拟事件和设置界面。修改源码后请将更新的 `lib/` 一起提交，以便直接从 Git 安装。如需自行打包，可在构建后运行 `npm pack`。
 
-发布正式版时，在 Git 标签附注中写明用户可见的改动和升级注意事项。需要补充说明时，可以直接为已有标签创建或编辑 GitHub Release。设置页按纯文本展示说明，建议用短段落或分行列表。
-
-发布版本号更高的正式版后，运行 `git rev-list -n 1 <标签名>` 获取该标签对应的完整提交哈希。在 `main` 分支单独更新本页的版本号和两处安装地址。发布预览版时保留原地址。
-
 `src/monitor.ts` 监听会话事件，`src/index.ts` 声明实时配置，`src/feed.ts` 通过 dsh 的接口向窗口发送提醒。`src/client.tsx` 注册设置页和铃铛图标，`src/tones.ts` 合成音效，`src/delivery.ts` 负责播放和系统通知，`src/updates.ts` 检查版本并调用 dsh 插件管理器。
+
+### 发布正式版
+
+1. 将版本号、构建产物和文档改动随版本一起提交，在该提交上打 Git 标签。标签附注中写明用户可见的改动和升级注意事项。
+2. 运行 `git rev-list -n 1 <标签名>` 获取该版本的完整提交哈希。推送提交和标签后，为该标签创建 GitHub Release。
+3. 在发布说明末尾写上「本版本安装地址」，另起一行填写 `github:tayvey/dsh-nudge#` 加上完整的 40 位提交哈希。设置页按纯文本展示说明，建议用短段落或分行列表。
+4. 将版本号最高的正式版标记为 GitHub 的 Latest，确认本页的「最新正式版」链接指向该版本。预览版和旧版补发时保留原来的 Latest 标记。
+
+后续如需修正安装地址，直接编辑对应的 GitHub Release，即可避免在 `main` 上额外提交 README。
 
 ## 许可证
 
